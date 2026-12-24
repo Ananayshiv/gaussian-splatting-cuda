@@ -1,0 +1,53 @@
+{
+ "device": "Tesla T4",
+ "cuda": "13.0",
+ "size": 512,
+ "ms": {
+  "100": {
+   "pytorch forward": 20.6675,
+   "naive forward": 0.3575,
+   "binning only": 0.2029,
+   "tiled forward": 0.2774,
+   "tiled forward, no early stop": 0.2772,
+   "pytorch forward+backward": 82.0525,
+   "tiled forward+backward, atomics": 5.1909,
+   "tiled forward+backward, warp sums": 0.9329
+  },
+  "1000": {
+   "pytorch forward": 203.8939,
+   "naive forward": 3.2958,
+   "binning only": 0.183,
+   "tiled forward": 0.2913,
+   "tiled forward, no early stop": 0.2923,
+   "pytorch forward+backward": null,
+   "tiled forward+backward, atomics": 2.6203,
+   "tiled forward+backward, warp sums": 1.1076
+  },
+  "10000": {
+   "pytorch forward": null,
+   "naive forward": 35.9362,
+   "binning only": 0.1784,
+   "tiled forward": 0.4059,
+   "tiled forward, no early stop": 0.4053,
+   "pytorch forward+backward": null,
+   "tiled forward+backward, atomics": 2.4608,
+   "tiled forward+backward, warp sums": 1.4686
+  },
+  "100000": {
+   "pytorch forward": null,
+   "naive forward": 365.9712,
+   "binning only": 0.2441,
+   "tiled forward": 1.1169,
+   "tiled forward, no early stop": 1.1141,
+   "pytorch forward+backward": null,
+   "tiled forward+backward, atomics": 4.1373,
+   "tiled forward+backward, warp sums": 3.8838
+  }
+ },
+ "gaussians_per_tile": {
+  "100": 14.1,
+  "1000": 23.1,
+  "10000": 49.2,
+  "100000": 187.8
+ }
+}
