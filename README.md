@@ -1,7 +1,8 @@
 # 3D Gaussian Splatting in CUDA
 
-A small 3D Gaussian Splatting renderer and trainer, written from scratch in CUDA with a hand-derived backward pass. Give it photos of a
-place, and it rebuilds a 3D scene you can look at from new angles.
+A small 3D Gaussian Splatting renderer and trainer in CUDA, with a hand-derived backward pass. Give it photos of a place, and it rebuilds
+a 3D scene you can look at from new angles. It is a learning project, built with AI assistance (Claude Code), to understand how the
+method works all the way down to the GPU.
 
 ![A camera circling a garden table, rendered from 3D Gaussians](assets/garden.gif)
 
@@ -87,4 +88,3 @@ Milliseconds on a Tesla T4, 512×512, median, random scenes. Raw numbers: [`resu
 
 Method: Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, 2023. Garden photos: Barron et al., *Mip-NeRF 360*,
 2022 ([dataset](https://jonbarron.info/mipnerf360/)). Cat photo: "Chelsea" by Stéfan van der Walt (CC0), from scikit-image.
-Built with AI assistance (Claude Code).
