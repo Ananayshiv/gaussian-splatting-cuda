@@ -1,0 +1,17 @@
+{
+ "device": "Tesla T4",
+ "gaussians": 999995,
+ "width": 1297,
+ "height": 840,
+ "psnr between the two renders": 32.68,
+ "ours": {
+  "test psnr": 25.98,
+  "forward ms": 12.07,
+  "forward+backward ms": 43.38
+ },
+ "gsplat": {
+  "test psnr": 25.184,
+  "forward ms": 9.62,
+  "forward+backward ms": 36.85
+ }
+}

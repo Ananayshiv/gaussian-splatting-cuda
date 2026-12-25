@@ -75,11 +75,27 @@ Milliseconds on a Tesla T4, 512×512, median, random scenes. Raw numbers: [`resu
 - **Stopping at opaque pixels gained nothing here**: these random scenes rarely become opaque enough.
 - The PyTorch row is the simple reference used for testing, not an optimised baseline.
 
+## Compared with gsplat
+
+[gsplat](https://github.com/nerfstudio-project/gsplat) is the widely used CUDA library for this. Both render the same trained garden (1M
+Gaussians, 1297×840) from the 24 test cameras on a Tesla T4. Median times, including projection and sorting:
+
+| | Render | Render + backward |
+|---|---:|---:|
+| gsplat | **9.6 ms** | **36.9 ms** |
+| This project | 12.1 ms | 43.4 ms |
+
+gsplat is faster: this project takes about 25% longer to render and 18% longer for a training pass. gsplat also does much more, such as
+view-dependent colour, lens distortion and several training strategies.
+
+The two pictures agree to 32.7 dB. They are not identical because gsplat blurs each Gaussian slightly more and cuts it off later. The scene
+was trained with this renderer's settings, so it scores 26.0 dB on the test photos here and 25.2 dB in gsplat. That does **not** mean this
+renderer has better quality; a fair quality test would train separately with each. Reproduce with `scripts/compare_gsplat.py`.
+
 ## Limits
 
 - Each Gaussian has one colour from every side, so reflections and shine are wrong. The original uses spherical harmonics.
 - Trained for 15,000 steps with at most 1M Gaussians; the original paper uses 30,000 steps and more Gaussians.
-- Not compared with established renderers such as gsplat, which are probably faster and do far more.
 - Only undistorted pinhole cameras. Camera poses must come from COLMAP.
 
 [`LEARN.md`](LEARN.md) explains the maths and the CUDA step by step, with questions and exercises.

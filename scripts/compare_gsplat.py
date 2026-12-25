@@ -70,7 +70,7 @@ def milliseconds(draw, backward):
 
 inputs, camera = (shapes, colours, opacities), views[0].camera
 report = dict(
-    device=torch.cuda.get_device_name(), gsplat=gsplat.__version__, gaussians=len(shapes),
+    device=torch.cuda.get_device_name(), gsplat_version=gsplat.__version__, gaussians=len(shapes),
     width=camera.width, height=camera.height,
 )  # fmt: skip
 methods = {"ours": ours, "gsplat": theirs}
