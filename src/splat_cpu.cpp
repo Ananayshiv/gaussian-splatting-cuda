@@ -12,6 +12,16 @@ extern "C" {
 
 const char* splat_error(int) { return "CPU error"; }
 
+int splat_project(const float* shapes, int n, const float* camera, float* out, float* depth) {
+    for (int i = 0; i < n; i++) project_one(shapes + i * SHAPE, *(const Camera*)camera, out + i * 5, depth + i);
+    return 0;
+}
+
+int splat_project_backward(const float* shapes, int n, const float* camera, const float* in, float* out) {
+    for (int i = 0; i < n; i++) project_one_backward(shapes + i * SHAPE, *(const Camera*)camera, in + i * 5, out + i * SHAPE);
+    return 0;
+}
+
 int splat_prepare(const float* params, int n, float* splats) {
     for (int i = 0; i < n; i++) ((Splat*)splats)[i] = prepare(params + i * PARAMS);
     return 0;
@@ -53,10 +63,10 @@ int splat_render(const float* data, const int* ids, const int* offsets, int widt
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
             const int t = (y / TILE) * across(width) + x / TILE;
-            float r = 0, g = 0, b = 0, light = 1, u, v;
+            float r = 0, g = 0, b = 0, light = 1, wx, wy;
             for (int k = offsets[t]; k < offsets[t + 1] && light > min_light; k++) {
                 const Splat& s = splats[ids[k]];
-                const float a = alpha_at(s, x + 0.5f, y + 0.5f, u, v), w = light * a;
+                const float a = alpha_at(s, x + 0.5f, y + 0.5f, wx, wy), w = light * a;
                 r += w * s.r, g += w * s.g, b += w * s.b, light *= 1 - a;
             }
             float* out = image + 3 * (y * width + x);
@@ -69,10 +79,10 @@ int splat_render_naive(const float* splats, int n, int width, int height, const 
 #pragma omp parallel for schedule(dynamic, 8)
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
-            float c[3] = {0, 0, 0}, light = 1, u, v;
+            float c[3] = {0, 0, 0}, light = 1, wx, wy;
             for (int k = 0; k < n; k++) {
                 const Splat& s = ((const Splat*)splats)[k];
-                const float a = alpha_at(s, x + 0.5f, y + 0.5f, u, v), w = light * a;
+                const float a = alpha_at(s, x + 0.5f, y + 0.5f, wx, wy), w = light * a;
                 c[0] += w * s.r, c[1] += w * s.g, c[2] += w * s.b, light *= 1 - a;
             }
             for (int j = 0; j < 3; j++) image[3 * (y * width + x) + j] = c[j] + light * background[j];
@@ -86,17 +96,17 @@ int splat_backward(const float* data, const int* ids, const int* offsets, int wi
     for (int y = 0; y < height; y++)
         for (int x = 0; x < width; x++) {
             const int t = (y / TILE) * across(width) + x / TILE;
-            float light = 1, u, v, r = background[0], g = background[1], b = background[2];
+            float light = 1, wx, wy, r = background[0], g = background[1], b = background[2];
             int stop = offsets[t];
             for (; stop < offsets[t + 1] && light > min_light; stop++)
-                light *= 1 - alpha_at(splats[ids[stop]], x + 0.5f, y + 0.5f, u, v);
+                light *= 1 - alpha_at(splats[ids[stop]], x + 0.5f, y + 0.5f, wx, wy);
             const float* in = image_grad + 3 * (y * width + x);
             for (int k = stop - 1; k >= offsets[t]; k--) {
                 const Splat& s = splats[ids[k]];
-                const float a = alpha_at(s, x + 0.5f, y + 0.5f, u, v);
+                const float a = alpha_at(s, x + 0.5f, y + 0.5f, wx, wy);
                 if (a == 0) continue;
                 light /= 1 - a;
-                add_gradient(s, a, u, v, light, in[0], in[1], in[2], r, g, b, grad + ids[k] * PARAMS);
+                add_gradient(s, a, wx, wy, light, in[0], in[1], in[2], r, g, b, grad + ids[k] * PARAMS);
                 r = a * s.r + (1 - a) * r, g = a * s.g + (1 - a) * g, b = a * s.b + (1 - a) * b;
             }
         }

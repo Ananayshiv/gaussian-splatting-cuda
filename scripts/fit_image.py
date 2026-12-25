@@ -15,8 +15,8 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from splat2d import available, render
-from splat2d.fit import fit, psnr
+from tinysplat import available, render
+from tinysplat.fit import fit, psnr
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("image", type=Path)
@@ -51,9 +51,8 @@ begin = time.time()
 params = fit(target, args.gaussians, args.steps, args.seed, record)
 result = render(params, w, h)
 seconds = time.time() - begin
-print(
-    f"{len(params)} Gaussians, {w}x{h}, {args.steps} steps in {seconds:.1f} s on {args.device}: PSNR {psnr(result, target):.2f} dB"
-)
+print(f"{len(params)} Gaussians, {w}x{h}, {args.steps} steps in {seconds:.1f} s on {args.device}")
+print(f"PSNR {psnr(result, target):.2f} dB")
 
 args.out.mkdir(parents=True, exist_ok=True)
 Image.fromarray(np.hstack([to_uint8(target), to_uint8(result)])).save(args.out / "result.png")

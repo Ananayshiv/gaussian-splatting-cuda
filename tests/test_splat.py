@@ -1,9 +1,25 @@
 """Every test runs on the CPU build, and again on the GPU if there is one."""
 
+import struct
+
 import pytest
 import torch
 
-from splat2d import MAX_OPACITY, available, bin_tiles, render, render_naive, render_reference
+from tinysplat import (
+    MAX_OPACITY,
+    Camera,
+    available,
+    bin_tiles,
+    colmap,
+    project,
+    project_reference,
+    render,
+    render_3d,
+    render_naive,
+    render_reference,
+)  # fmt: skip
+from tinysplat.colmap import View
+from tinysplat.train import Scene, evaluate, train
 
 DEVICES = [d for d in ("cpu", "cuda") if available(d)]
 pytestmark = pytest.mark.parametrize("device", DEVICES)
@@ -16,8 +32,9 @@ def scene(n, seed=0, max_opacity=0.95, sizes=(1.0, 12.0)):
     r = torch.rand(n, 9, generator=g)
     p = torch.empty(n, 9)
     p[:, 0], p[:, 1] = r[:, 0] * (W + 20) - 10, r[:, 1] * (H + 20) - 10  # some lie off the screen
-    p[:, 2:4] = (sizes[0] + (sizes[1] - sizes[0]) * r[:, 2:4]).log()
-    p[:, 4] = r[:, 4] * 6.28
+    a, b = (sizes[0] + (sizes[1] - sizes[0]) * r[:, 2:4]).square().unbind(1)
+    c, s = (r[:, 4] * 6.28).cos(), (r[:, 4] * 6.28).sin()
+    p[:, 2], p[:, 3], p[:, 4] = c * c * a + s * s * b, c * s * (a - b), s * s * a + c * c * b
     p[:, 5:8] = r[:, 5:8]
     p[:, 8] = 0.05 + (max_opacity - 0.05) * r[:, 8]
     return p
@@ -25,8 +42,7 @@ def scene(n, seed=0, max_opacity=0.95, sizes=(1.0, 12.0)):
 
 def test_one_gaussian_by_hand(device):
     # Centred on the middle of pixel (20, 10), sx = 4, sy = 2, white, opacity 0.5.
-    p = torch.tensor([[20.5, 10.5, 4.0, 2.0, 0, 1, 1, 1, 0.5]])
-    p[:, 2:4] = p[:, 2:4].log()
+    p = torch.tensor([[20.5, 10.5, 16.0, 0, 4.0, 1, 1, 1, 0.5]])
     image = render(p.to(device), W, H).cpu()[..., 0]
     e = torch.tensor(1.0).exp()
     assert image[10, 20] == pytest.approx(0.5)
@@ -36,7 +52,7 @@ def test_one_gaussian_by_hand(device):
 
 
 def test_index_order_is_depth_order(device):
-    p = torch.tensor([[20.5, 10.5, 1.0, 1.0, 0, 1, 0, 0, 0.9], [20.5, 10.5, 1.0, 1.0, 0, 0, 1, 0, 0.9]], device=device)
+    p = torch.tensor([[20.5, 10.5, 7.4, 0, 7.4, 1, 0, 0, 0.9], [20.5, 10.5, 7.4, 0, 7.4, 0, 1, 0, 0.9]], device=device)
     assert render(p, W, H)[10, 20].tolist() == pytest.approx([0.9, 0.09, 0])
     assert render(p.flip(0), W, H)[10, 20].tolist() == pytest.approx([0.09, 0.9, 0])
 
@@ -114,3 +130,96 @@ def test_wrong_input_is_refused(device):
         render(torch.zeros(3, 8, device=device), W, H)
     with pytest.raises(ValueError, match="float32"):
         render(torch.zeros(3, 9, device=device).double(), W, H)
+
+
+# ---------- 3D ----------
+
+
+def camera(width=W, height=H, seed=3):
+    q, _ = torch.linalg.qr(torch.randn(3, 3, generator=torch.Generator().manual_seed(seed)))
+    return Camera(q * q.det().sign(), torch.tensor([0.1, -0.2, 4.0]), 60.0, 55.0, 34.0, 23.0, width, height)
+
+
+def shapes_3d(n, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    position, log_size = torch.randn(n, 3, generator=g) * 0.6, torch.rand(n, 3, generator=g) * 2 - 3.5
+    return torch.cat([position, log_size, torch.randn(n, 4, generator=g)], 1)
+
+
+def test_projection_and_its_gradient_match_autograd(device):
+    x, cam = shapes_3d(200), camera()
+    weight = torch.randn(200, 5, generator=torch.Generator().manual_seed(1))
+    ours, theirs = x.clone().to(device).requires_grad_(), x.double().requires_grad_()
+    flat, _ = project(ours, cam)
+    expected = project_reference(theirs, cam)
+    torch.testing.assert_close(flat.detach().cpu(), expected.detach().float(), atol=1e-3, rtol=1e-4)
+    (flat * weight.to(device)).sum().backward()
+    (expected * weight).sum().backward()
+    for i in range(10):
+        a, b = ours.grad[:, i].cpu().double(), theirs.grad[:, i]
+        assert (a - b).abs().max() <= 1e-3 * b.abs().max(), f"number {i}"
+
+
+def test_nearer_gaussians_cover_farther_ones(device):
+    cam = Camera(torch.eye(3), torch.zeros(3), 50.0, 50.0, 35.0, 22.5, W, H)
+    ball = [-1.0, -1.0, -1.0, 1, 0, 0, 0]
+    x = torch.tensor([[0, 0, 6.0, *ball], [0, 0, 3.0, *ball]], device=device)  # the far one is listed first
+    image = render_3d(x, torch.eye(3, device=device)[:2], torch.full((2, 1), 0.9, device=device), cam)
+    assert image[22, 34, 1] > 0.8 > 0.2 > image[22, 34, 0] > 0
+
+
+def test_gaussians_behind_the_camera_do_nothing(device):
+    cam = Camera(torch.eye(3), torch.zeros(3), 50.0, 50.0, 35.0, 22.5, W, H)
+    x = torch.tensor([[0, 0, -3.0, 0, 0, 0, 1, 0, 0, 0], [0, 0, 0.0, 0, 0, 0, 1, 0, 0, 0]], device=device).requires_grad_()
+    image = render_3d(x, torch.ones(2, 3, device=device), torch.full((2, 1), 0.9, device=device), cam)
+    image.sum().backward()
+    assert not image.any() and not x.grad.any()
+
+
+def test_whole_3d_gradient_matches_autograd(device):
+    x, cam = shapes_3d(60), camera()
+    g = torch.Generator().manual_seed(2)
+    colours, opacities = torch.rand(60, 3, generator=g), 0.1 + 0.8 * torch.rand(60, 1, generator=g)
+    weight = torch.randn(H, W, 3, generator=g)
+    ours = [t.clone().to(device).requires_grad_() for t in (x, colours, opacities)]
+    theirs = [t.double().requires_grad_() for t in (x, colours, opacities)]
+    (render_3d(*ours, cam) * weight.to(device)).sum().backward()
+    depth = (theirs[0][:, :3] @ cam.rotation.double().T)[:, 2]
+    params = torch.cat([project_reference(theirs[0], cam), theirs[1], theirs[2]], 1)[depth.argsort()]
+    (render_reference(params, W, H) * weight).sum().backward()
+    for a, b in zip(ours, theirs):
+        assert (a.grad.cpu() - b.grad).abs().max() <= 3e-3 * b.grad.abs().max()
+
+
+def test_training_rebuilds_a_scene_from_photos(device):
+    """Photograph known Gaussians from all sides, then recover them from a rough start, adding detail on the way."""
+    g = torch.Generator().manual_seed(0)
+    truth = shapes_3d(60, seed=5).to(device)
+    colours, opacities = torch.rand(60, 3, generator=g).to(device), torch.full((60, 1), 0.9, device=device)
+    views = []
+    for i in range(12):
+        a = torch.tensor(i * 2 * torch.pi / 12)
+        rotation = torch.tensor([[a.cos(), 0, a.sin()], [0, 1, 0], [-a.sin(), 0, a.cos()]])
+        cam = Camera(rotation, torch.tensor([0, 0, 4.0]), 60.0, 60.0, 35.0, 22.5, W, H)
+        views.append(View(str(i), cam, (render_3d(truth, colours, opacities, cam).clamp(0, 1) * 255).round().byte().cpu()))
+    # A rough, incomplete point cloud, as COLMAP would give.
+    scene = Scene(truth[:40, :3].cpu() + 0.05 * torch.randn(40, 3, generator=g), torch.full((40, 3), 0.5), device)
+    before = evaluate(scene, views[::4])["psnr"]
+    train(scene, [v for i, v in enumerate(views) if i % 4], steps=3000, limit=150)
+    assert evaluate(scene, views[::4])["psnr"] > before + 8  # on views it was not trained on
+    assert 40 < len(scene) <= 150
+    assert all(len(t) == len(scene) for group in (scene.p, scene.mean, scene.square) for t in group.values())
+
+
+def test_reading_colmap_files(device, tmp_path):
+    (tmp_path / "cameras.bin").write_bytes(struct.pack("<QiiQQ4d", 1, 7, 1, 800, 600, 500, 510, 400, 300))
+    pose = struct.pack("<i7di", 3, 1, 0, 0, 0, 0.1, 0.2, 0.3, 7)
+    entries = [pose + name + b"\0" + struct.pack("<Q", 2) + bytes(48) for name in (b"b.jpg", b"a.jpg")]
+    (tmp_path / "images.bin").write_bytes(struct.pack("<Q", 2) + b"".join(entries))
+    point = struct.pack("<Q3d3BdQ", 1, 1, 2, 3, 255, 0, 51, 0.5, 3) + bytes(24)
+    (tmp_path / "points3D.bin").write_bytes(struct.pack("<Q", 2) + point * 2)
+    assert colmap.read_cameras(tmp_path / "cameras.bin") == {7: (800, 600, 500, 510, 400, 300)}
+    poses = colmap.read_poses(tmp_path / "images.bin")
+    assert [p[0] for p in poses] == ["a.jpg", "b.jpg"] and poses[0][3] == (0.1, 0.2, 0.3)
+    xyz, rgb = colmap.read_points(tmp_path / "points3D.bin")
+    assert xyz.tolist() == [[1, 2, 3]] * 2 and rgb[1].tolist() == pytest.approx([1, 0, 0.2])

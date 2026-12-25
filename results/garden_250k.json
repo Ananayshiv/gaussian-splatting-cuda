@@ -1,0 +1,108 @@
+{
+ "scene": "garden",
+ "images": "images_4",
+ "steps": 15000,
+ "seconds": 656.8,
+ "gaussians": 249996,
+ "device": "Tesla T4",
+ "test": {
+  "psnr": 25.0027,
+  "ssim": 0.743
+ },
+ "train": {
+  "psnr": 25.5428,
+  "ssim": 0.7567
+ },
+ "history": [
+  {
+   "step": 1000,
+   "seconds": 40.9,
+   "gaussians": 249995,
+   "loss": 0.1096
+  },
+  {
+   "step": 2000,
+   "seconds": 85.0,
+   "gaussians": 249995,
+   "loss": 0.1188
+  },
+  {
+   "step": 3000,
+   "seconds": 128.4,
+   "gaussians": 249992,
+   "loss": 0.0917
+  },
+  {
+   "step": 4000,
+   "seconds": 172.0,
+   "gaussians": 249997,
+   "loss": 0.0849
+  },
+  {
+   "step": 5000,
+   "seconds": 215.0,
+   "gaussians": 249994,
+   "loss": 0.0818
+  },
+  {
+   "step": 6000,
+   "seconds": 258.3,
+   "gaussians": 249994,
+   "loss": 0.0771
+  },
+  {
+   "step": 7000,
+   "seconds": 301.6,
+   "gaussians": 249997,
+   "loss": 0.0754
+  },
+  {
+   "step": 8000,
+   "seconds": 345.1,
+   "gaussians": 249996,
+   "loss": 0.0758
+  },
+  {
+   "step": 9000,
+   "seconds": 388.7,
+   "gaussians": 249996,
+   "loss": 0.0712
+  },
+  {
+   "step": 10000,
+   "seconds": 432.6,
+   "gaussians": 249996,
+   "loss": 0.0881
+  },
+  {
+   "step": 11000,
+   "seconds": 476.8,
+   "gaussians": 249996,
+   "loss": 0.0799
+  },
+  {
+   "step": 12000,
+   "seconds": 521.3,
+   "gaussians": 249996,
+   "loss": 0.0743
+  },
+  {
+   "step": 13000,
+   "seconds": 566.2,
+   "gaussians": 249996,
+   "loss": 0.0746
+  },
+  {
+   "step": 14000,
+   "seconds": 611.3,
+   "gaussians": 249996,
+   "loss": 0.0772
+  },
+  {
+   "step": 15000,
+   "seconds": 656.7,
+   "gaussians": 249996,
+   "loss": 0.0723
+  }
+ ]
+}

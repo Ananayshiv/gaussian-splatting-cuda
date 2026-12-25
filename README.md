@@ -1,74 +1,90 @@
-# splat2d
+# tinysplat
 
-A small, differentiable 2D Gaussian renderer written in CUDA, with a hand-derived backward pass. It turns a picture into
-thousands of soft coloured ellipses by gradient descent. This is the 2D core of 3D Gaussian Splatting, built to understand how it works.
+A small 3D Gaussian Splatting renderer and trainer, written from scratch in CUDA with a hand-derived backward pass. Give it photos of a
+place, and it rebuilds a 3D scene you can look at from new angles.
 
-![A cat appearing out of Gaussians](assets/progress.gif)
+![A camera circling a garden table, rendered from 3D Gaussians](assets/garden.gif)
 
-*3,000 Gaussians fitted to a 451×300 photo. PSNR: 30.4 dB with 1,000 Gaussians, 33.6 dB with 3,000, 38.7 dB with 10,000 (1,500 steps).*
+*A garden rebuilt from 161 photos. No photo was taken from this camera path.*
 
-![Photo on the left, 3,000 Gaussians on the right](assets/result.png)
-
-- **CUDA kernels** for tile binning, front-to-back blending and the backward pass ([`src/splat.cu`](src/splat.cu), about 220 lines).
-- **Gradients derived by hand** ([`src/splat.h`](src/splat.h)) and checked against PyTorch autograd in double precision.
-- **Works as a PyTorch function**, so any loss and optimiser can be used.
+- **CUDA kernels** for projection, tile binning, front-to-back blending and the backward pass ([`src/splat.cu`](src/splat.cu)).
+- **Gradients derived by hand** ([`src/splat.h`](src/splat.h)), from pixel colours back to 3D position, size and rotation. Tested against
+  PyTorch autograd in double precision.
+- **A complete trainer**: reads COLMAP scenes, adds and removes Gaussians as it learns, and is scored on photos it never saw.
 - **A CPU build from the same maths**, so everything can be tested without a GPU.
+
+## Result
+
+Mip-NeRF 360 "garden", 1297×840, 15,000 steps on one Tesla T4. The 24 test photos (every eighth) were not used for training.
+
+| Gaussians | Test PSNR | Test SSIM | Training photos PSNR | Training time |
+|---:|---:|---:|---:|---:|
+| 250,000 | 25.0 dB | 0.743 | 25.5 dB | 11 min |
+| 1,000,000 | **26.0 dB** | **0.808** | 27.1 dB | 17 min |
+
+![Real photo on the left, render on the right](assets/garden_compare.jpg)
+
+*A test photo (left) and the render from the same place (right).*
 
 ## Run it
 
-Needs PyTorch, Pillow, and `nvcc` for the GPU version. A free Kaggle GPU notebook has all of them.
+Needs PyTorch, SciPy, OpenCV, Pillow, and `nvcc` for the GPU version. A free Kaggle GPU notebook has all of them.
 
 ```bash
 make            # or: make cpu
 python -m pytest -q
-python scripts/fit_image.py assets/cat.png --gaussians 3000
-python scripts/benchmark.py --out results/mine.json
+python scripts/download_scene.py garden
+python scripts/train_scene.py data/garden --out out/garden
 ```
 
-```python
-from splat2d import render
-image = render(params, width, height)  # params: (N, 9) = mx, my, log_sx, log_sy, theta, r, g, b, opacity
-image.square().mean().backward()       # runs the CUDA backward kernel
+It also works in 2D, turning one picture into Gaussians:
+
+```bash
+python scripts/fit_image.py assets/cat.png --gaussians 3000
 ```
+
+![A cat appearing out of 2D Gaussians](assets/progress.gif)
 
 ## How it works
 
-1. **Prepare**: compute sines, cosines and inverse sizes once per Gaussian.
-2. **Bin**: find the 16×16 tiles each Gaussian touches. Count, prefix sum, write (tile, Gaussian) pairs, then a *stable* radix
-   sort by tile keeps each tile's list in depth order. The scan and sort come from NVIDIA's CUB library.
+1. **Project** every 3D Gaussian to a 2D one, using a first-order approximation of the camera, and sort by depth (PyTorch's sort).
+2. **Bin**: find the 16×16 tiles each Gaussian touches. Count, prefix sum, write (tile, Gaussian) pairs, then a *stable* radix sort by
+   tile keeps each tile's list in depth order. This scan and sort come from NVIDIA's CUB library.
 3. **Render**: one 256-thread block per tile. Each thread blends its pixel front to back.
 4. **Backward**: each thread walks its list back to front, undoing the blending one Gaussian at a time, so nothing is stored per pixel.
    The 32 pixels of a warp add up their gradients before touching shared memory.
+5. **Train** with L1 + SSIM loss and Adam. Where the loss pulls hard on a Gaussian, it is cloned or split; invisible ones are removed.
 
-## Speed
+## Speed of the 2D renderer
 
 Milliseconds on a Tesla T4, 512×512, median, random scenes. Raw numbers: [`results/benchmark_t4.json`](results/benchmark_t4.json).
 
 | Gaussians | 100 | 1,000 | 10,000 | 100,000 |
 |---|---:|---:|---:|---:|
-| Plain PyTorch, forward | 20.7 | 204 | out of memory | out of memory |
-| CUDA, every pixel visits every Gaussian | 0.36 | 3.3 | 35.9 | 366 |
-| **CUDA, tiled** (binning included) | **0.28** | **0.29** | **0.41** | **1.1** |
-| *of which binning* | *0.20* | *0.18* | *0.18* | *0.24* |
-| Forward + backward, one atomic add per pixel | 5.2 | 2.6 | 2.5 | 4.1 |
-| **Forward + backward, summed per warp** | **0.93** | **1.1** | **1.5** | **3.9** |
+| Plain PyTorch, forward | 18.7 | 184 | out of memory | out of memory |
+| CUDA, every pixel visits every Gaussian | 0.34 | 3.2 | 34.6 | 363 |
+| **CUDA, tiled** (binning included) | **0.26** | **0.27** | **0.39** | **1.2** |
+| *of which binning* | *0.19* | *0.17* | *0.16* | *0.25* |
+| Forward + backward, one atomic add per pixel | 5.5 | 2.7 | 2.5 | 4.3 |
+| **Forward + backward, summed per warp** | **0.88** | **1.0** | **1.4** | **4.0** |
 
-What I take from this:
-
-- **Tiles matter more than anything else**: 330× at 100,000 Gaussians against the same maths without them.
-- **Summing per warp helps when Gaussians are large** (5.6× at 100), because hundreds of pixels fight over the same few numbers.
-  At 100,000 a Gaussian covers few pixels, there is little to combine, and the gain is only 7%.
+- **Tiles matter more than anything else**: about 310× at 100,000 Gaussians against the same maths without them.
+- **Summing per warp helps when Gaussians are large** (6.3× at 100), because many pixels fight over the same few numbers. At 100,000 a
+  Gaussian covers few pixels, there is little to combine, and the gain is only 7%.
 - **Stopping at opaque pixels gained nothing here**: these random scenes rarely become opaque enough.
-- The PyTorch row is the simple reference used for testing. It is not an optimised baseline, so don't read it as "CUDA is 700× faster than PyTorch".
+- The PyTorch row is the simple reference used for testing, not an optimised baseline.
 
 ## Limits
 
-- Depth order is fixed: the optimiser cannot move a Gaussian in front of another.
-- The number of Gaussians is fixed; there is no splitting or pruning as in the 3D Gaussian Splatting paper.
-- No 3D: that would add a camera, projection of 3D covariances, and sorting by depth.
-- Not compared with established renderers such as gsplat, which should be expected to be faster and do far more.
+- Each Gaussian has one colour from every side, so reflections and shine are wrong. The original uses spherical harmonics.
+- Trained for 15,000 steps with at most 1M Gaussians; the original paper uses 30,000 steps and more Gaussians.
+- Not compared with established renderers such as gsplat, which are probably faster and do far more.
+- Only undistorted pinhole cameras. Camera poses must come from COLMAP.
 
-[`LEARN.md`](LEARN.md) explains the maths and the CUDA step by step, with exercises.
+[`LEARN.md`](LEARN.md) explains the maths and the CUDA step by step, with questions and exercises.
 
-Test photo: "Chelsea" by Stéfan van der Walt (CC0), from scikit-image. Method: Kerbl et al., *3D Gaussian Splatting for
-Real-Time Radiance Field Rendering*, 2023.
+## Credits
+
+Method: Kerbl et al., *3D Gaussian Splatting for Real-Time Radiance Field Rendering*, 2023. Garden photos: Barron et al., *Mip-NeRF 360*,
+2022 ([dataset](https://jonbarron.info/mipnerf360/)). Cat photo: "Chelsea" by Stéfan van der Walt (CC0), from scikit-image.
+Built with AI assistance (Claude Code).

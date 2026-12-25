@@ -17,7 +17,7 @@ import torch
 
 BUILD = Path(__file__).resolve().parent.parent / "build"
 TILE = 16
-SPLAT_FLOATS = 10
+SPLAT_FLOATS = 11
 MAX_OPACITY = 0.999  # the backward pass divides by (1 - alpha)
 
 
@@ -31,6 +31,8 @@ def _library(device: str) -> ctypes.CDLL:
     floats, ints = POINTER(c_float), POINTER(c_int)
     lib.splat_error.argtypes, lib.splat_error.restype = [i], c_char_p
     lib.splat_scratch.argtypes, lib.splat_scratch.restype = [i, i, i, i], q
+    lib.splat_project.argtypes = [p, i, floats, p, p]
+    lib.splat_project_backward.argtypes = [p, i, floats, p, p]
     lib.splat_prepare.argtypes = [p, i, p]
     lib.splat_count.argtypes = [p, i, i, i, p, p, q, ints]
     lib.splat_bin.argtypes = [p, i, i, i, p, i, p, p, p, p, q, ints]
@@ -51,7 +53,7 @@ def _call(lib: ctypes.CDLL, name: str, *args) -> None:
 
 
 class Bins(NamedTuple):
-    splats: torch.Tensor  # (N, 10) precomputed per-Gaussian values
+    splats: torch.Tensor  # (N, 11) precomputed per-Gaussian values
     ids: torch.Tensor  # (pairs,) Gaussian of every (tile, Gaussian) pair, by tile, then front to back
     offsets: torch.Tensor  # (tiles + 1,) where each tile starts in ids
 
@@ -133,7 +135,7 @@ class _Render(torch.autograd.Function):
 def render(params, width, height, background=(0.0, 0.0, 0.0), min_light=1e-4, warp_sum=True) -> torch.Tensor:
     """Render Gaussians, front to back in index order. Differentiable in `params`.
 
-    params (N, 9): mx, my, log_sx, log_sy, theta, r, g, b, opacity; positions and sizes in pixels.
+    params (N, 9): mx, my, sxx, sxy, syy, r, g, b, opacity; the centre in pixels and the covariance in pixels^2.
     A pixel stops once less than `min_light` of the background would show through it.
     Opacity must stay at or below MAX_OPACITY. Returns (height, width, 3).
     """
@@ -146,3 +148,66 @@ def render_naive(params, width, height, background=(0.0, 0.0, 0.0)) -> torch.Ten
     image = splats.new_empty(height, width, 3)
     _call(lib, "splat_render_naive", splats.data_ptr(), len(params), width, height, (c_float * 3)(*background), image.data_ptr())
     return image
+
+
+class Camera(NamedTuple):
+    """A pinhole camera: x_cam = rotation @ x_world + translation, with x right, y down and z forward."""
+
+    rotation: torch.Tensor  # (3, 3)
+    translation: torch.Tensor  # (3,)
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    width: int
+    height: int
+
+    def floats(self) -> ctypes.Array:
+        values = [*self.rotation.flatten().tolist(), *self.translation.tolist(), self.fx, self.fy, self.cx, self.cy]
+        return (c_float * 16)(*values)
+
+    @property
+    def centre(self) -> torch.Tensor:
+        return -self.rotation.T @ self.translation
+
+
+class _Project(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, shapes, camera):
+        lib, shapes = _library(shapes.device.type), shapes.contiguous()
+        flat, depth = shapes.new_empty(len(shapes), 5), shapes.new_empty(len(shapes))
+        _call(lib, "splat_project", shapes.data_ptr(), len(shapes), camera, flat.data_ptr(), depth.data_ptr())
+        ctx.save_for_backward(shapes)
+        ctx.camera = camera
+        ctx.mark_non_differentiable(depth)
+        return flat, depth
+
+    @staticmethod
+    @torch.autograd.function.once_differentiable
+    def backward(ctx, flat_grad, _):
+        (shapes,), flat_grad = ctx.saved_tensors, flat_grad.contiguous()
+        lib, grad = _library(shapes.device.type), torch.empty_like(shapes)
+        _call(
+            lib, "splat_project_backward", shapes.data_ptr(), len(shapes), ctx.camera, flat_grad.data_ptr(), grad.data_ptr()
+        )  # fmt: skip
+        return grad, None
+
+
+def project(shapes: torch.Tensor, camera: Camera) -> tuple[torch.Tensor, torch.Tensor]:
+    """3D shapes (N, 10): position, log size, quaternion (w, x, y, z) -> 2D shapes (N, 5) and depths (N,)."""
+    if shapes.dtype != torch.float32 or shapes.ndim != 2 or shapes.shape[1] != 10:
+        raise ValueError(f"shapes must be a float32 tensor of shape (N, 10), not {shapes.dtype} {tuple(shapes.shape)}")
+    return _Project.apply(shapes, camera.floats())
+
+
+def render_3d(shapes, colours, opacities, camera: Camera, background=(0.0, 0.0, 0.0), flat_shapes=None) -> torch.Tensor:
+    """Render 3D Gaussians: project, sort by depth, blend. Differentiable in the first three arguments.
+
+    If `flat_shapes` is a list, the projected shapes are added to it, so a trainer can read their gradients.
+    """
+    flat, depth = project(shapes, camera)
+    if flat_shapes is not None:
+        flat_shapes.append(flat)
+    order = depth.argsort()
+    params = torch.cat([flat, colours, opacities], 1)[order]
+    return render(params, camera.width, camera.height, background)

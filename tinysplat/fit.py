@@ -8,8 +8,14 @@ from .ops import MAX_OPACITY, render
 
 
 def to_params(raw: torch.Tensor) -> torch.Tensor:
-    """Unconstrained numbers -> renderer parameters: colour and opacity are squashed into range."""
-    return torch.cat([raw[:, :5], raw[:, 5:8].sigmoid(), MAX_OPACITY * raw[:, 8:].sigmoid()], 1)
+    """Unconstrained numbers (N, 9): centre, log sizes, angle, colour, opacity -> renderer parameters.
+
+    Optimising sizes and an angle instead of the covariance itself keeps every ellipse valid.
+    """
+    c, s = raw[:, 4].cos(), raw[:, 4].sin()
+    a, b = (2 * raw[:, 2:4]).exp().unbind(1)
+    covariance = torch.stack([c * c * a + s * s * b, c * s * (a - b), s * s * a + c * c * b], 1)
+    return torch.cat([raw[:, :2], covariance, raw[:, 5:8].sigmoid(), MAX_OPACITY * raw[:, 8:].sigmoid()], 1)
 
 
 def psnr(image: torch.Tensor, target: torch.Tensor) -> float:

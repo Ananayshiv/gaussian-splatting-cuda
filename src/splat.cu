@@ -1,8 +1,9 @@
-// Tile-based 2D Gaussian renderer and its hand-written backward pass.
+// Tile-based Gaussian renderer and its hand-written backward pass.
 //
 // Memory is owned by PyTorch: every function takes raw device pointers and returns 0 or a CUDA
 // error code. Gaussians are blended front to back in index order (Gaussian 0 is in front).
 //
+//   (3D only) project -> sort by depth, in PyTorch
 //   prepare -> count tiles per Gaussian -> prefix sum -> write (tile, Gaussian) pairs
 //           -> stable sort by tile -> render / backward, one 256-thread block per tile
 #include <cub/cub.cuh>
@@ -12,6 +13,18 @@
 namespace {
 
 constexpr int BLOCK = 256;
+
+// ---------- projecting 3D Gaussians ----------
+
+__global__ void project_kernel(const float* shapes, int n, Camera camera, float* out, float* depth) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) project_one(shapes + i * SHAPE, camera, out + i * 5, depth + i);
+}
+
+__global__ void project_backward_kernel(const float* shapes, int n, Camera camera, const float* in, float* out) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) project_one_backward(shapes + i * SHAPE, camera, in + i * 5, out + i * SHAPE);
+}
 
 // ---------- binning ----------
 
@@ -72,11 +85,11 @@ __global__ void render_kernel(const Splat* splats, const int* ids, const int* of
                               float br, float bg, float bb, float min_light, float* image) {
     const Pixel p(width, height);
     if (!p.inside) return;
-    float r = 0, g = 0, b = 0, light = 1, u, v;
+    float r = 0, g = 0, b = 0, light = 1, wx, wy;
     const int end = offsets[blockIdx.x + 1];
     for (int k = offsets[blockIdx.x]; k < end && light > min_light; k++) {
         const Splat& s = splats[ids[k]];
-        const float a = alpha_at(s, p.x + 0.5f, p.y + 0.5f, u, v);
+        const float a = alpha_at(s, p.x + 0.5f, p.y + 0.5f, wx, wy);
         if (a == 0) continue;
         const float w = light * a;
         r += w * s.r, g += w * s.g, b += w * s.b;
@@ -91,9 +104,9 @@ __global__ void render_naive_kernel(const Splat* splats, int n, int width, int h
                                     float* image) {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= width * height) return;
-    float r = 0, g = 0, b = 0, light = 1, u, v;
+    float r = 0, g = 0, b = 0, light = 1, wx, wy;
     for (int k = 0; k < n; k++) {
-        const float a = alpha_at(splats[k], i % width + 0.5f, i / width + 0.5f, u, v);
+        const float a = alpha_at(splats[k], i % width + 0.5f, i / width + 0.5f, wx, wy);
         const float w = light * a;
         r += w * splats[k].r, g += w * splats[k].g, b += w * splats[k].b;
         light *= 1 - a;
@@ -111,11 +124,11 @@ __global__ void backward_kernel(const Splat* splats, const int* ids, const int* 
                                 float br, float bg, float bb, float min_light, const float* image_grad, float* grad) {
     const Pixel p(width, height);
     const int begin = offsets[blockIdx.x], end = offsets[blockIdx.x + 1];
-    float light = 1, u, v;
+    float light = 1, wx, wy;
     int stop = begin;  // the first pair this pixel did not look at
     if (p.inside)
         for (; stop < end && light > min_light; stop++)
-            light *= 1 - alpha_at(splats[ids[stop]], p.x + 0.5f, p.y + 0.5f, u, v);
+            light *= 1 - alpha_at(splats[ids[stop]], p.x + 0.5f, p.y + 0.5f, wx, wy);
 
     float gr = 0, gg = 0, gb = 0;
     if (p.inside) {
@@ -126,12 +139,12 @@ __global__ void backward_kernel(const Splat* splats, const int* ids, const int* 
     // colour of everything behind, so no per-pixel list has to be stored.
     for (int k = end - 1; k >= begin; k--) {
         const Splat& s = splats[ids[k]];
-        const float a = k < stop ? alpha_at(s, p.x + 0.5f, p.y + 0.5f, u, v) : 0.0f;
+        const float a = k < stop ? alpha_at(s, p.x + 0.5f, p.y + 0.5f, wx, wy) : 0.0f;
         if (WARP_SUM ? !__any_sync(0xffffffffu, a > 0) : a == 0) continue;
         float d[PARAMS] = {};
         if (a > 0) {
             light /= 1 - a;
-            add_gradient(s, a, u, v, light, gr, gg, gb, br, bg, bb, d);
+            add_gradient(s, a, wx, wy, light, gr, gg, gb, br, bg, bb, d);
             br = a * s.r + (1 - a) * br, bg = a * s.g + (1 - a) * bg, bb = a * s.b + (1 - a) * bb;
         }
         if (WARP_SUM)
@@ -156,6 +169,16 @@ int bits_for(int values) {
 extern "C" {
 
 const char* splat_error(int code) { return cudaGetErrorString((cudaError_t)code); }
+
+int splat_project(const float* shapes, int n, const float* camera, float* out, float* depth) {
+    if (n) project_kernel<<<blocks(n), BLOCK>>>(shapes, n, *(const Camera*)camera, out, depth);
+    return cudaGetLastError();
+}
+
+int splat_project_backward(const float* shapes, int n, const float* camera, const float* in, float* out) {
+    if (n) project_backward_kernel<<<blocks(n), BLOCK>>>(shapes, n, *(const Camera*)camera, in, out);
+    return cudaGetLastError();
+}
 
 int splat_prepare(const float* params, int n, float* splats) {
     if (n) prepare_kernel<<<blocks(n), BLOCK>>>(params, (Splat*)splats, n);

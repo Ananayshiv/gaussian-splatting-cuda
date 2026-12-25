@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from splat2d import available, bin_tiles, render, render_naive, render_reference
+from tinysplat import available, bin_tiles, render, render_naive, render_reference
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--device", default="cuda" if available("cuda") else "cpu")
@@ -32,8 +32,9 @@ def scene(n):
     g = torch.Generator().manual_seed(0)
     r = torch.rand(n, 9, generator=g)
     r[:, :2] *= size
-    r[:, 2:4] = (size / n**0.5 * (0.3 + 0.7 * r[:, 2:4])).log()
-    r[:, 4] *= 6.28
+    a, b = (size / n**0.5 * (0.3 + 0.7 * r[:, 2:4])).square().unbind(1)
+    c, s = (r[:, 4] * 6.28).cos(), (r[:, 4] * 6.28).sin()
+    r[:, 2], r[:, 3], r[:, 4] = c * c * a + s * s * b, c * s * (a - b), s * s * a + c * c * b
     r[:, 8] = 0.1 + 0.8 * r[:, 8]
     return r.to(device)
 
