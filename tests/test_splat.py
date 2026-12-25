@@ -5,7 +5,7 @@ import struct
 import pytest
 import torch
 
-from tinysplat import (
+from gaussian_splatting import (
     MAX_OPACITY,
     Camera,
     available,
@@ -18,8 +18,8 @@ from tinysplat import (
     render_naive,
     render_reference,
 )  # fmt: skip
-from tinysplat.colmap import View
-from tinysplat.train import Scene, evaluate, train
+from gaussian_splatting.colmap import View
+from gaussian_splatting.train import Scene, evaluate, train
 
 DEVICES = [d for d in ("cpu", "cuda") if available(d)]
 pytestmark = pytest.mark.parametrize("device", DEVICES)

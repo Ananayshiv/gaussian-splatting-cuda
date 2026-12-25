@@ -15,8 +15,8 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tinysplat import available, render
-from tinysplat.fit import fit, psnr
+from gaussian_splatting import available, render
+from gaussian_splatting.fit import fit, psnr
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("image", type=Path)

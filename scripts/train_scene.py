@@ -18,9 +18,9 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tinysplat import Camera, available
-from tinysplat.colmap import load_scene
-from tinysplat.train import Scene, evaluate, train
+from gaussian_splatting import Camera, available
+from gaussian_splatting.colmap import load_scene
+from gaussian_splatting.train import Scene, evaluate, train
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("scene", type=Path)

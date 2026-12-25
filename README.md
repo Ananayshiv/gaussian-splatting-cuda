@@ -1,4 +1,4 @@
-# tinysplat
+# 3D Gaussian Splatting in CUDA
 
 A small 3D Gaussian Splatting renderer and trainer, written from scratch in CUDA with a hand-derived backward pass. Give it photos of a
 place, and it rebuilds a 3D scene you can look at from new angles.

@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tinysplat import available, bin_tiles, render, render_naive, render_reference
+from gaussian_splatting import available, bin_tiles, render, render_naive, render_reference
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--device", default="cuda" if available("cuda") else "cpu")
